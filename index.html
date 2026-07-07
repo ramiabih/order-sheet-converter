@@ -190,12 +190,15 @@ function loadSheet(){
 
 function renderRawPreview(hdrIdx){
   const rows=STATE.rows.slice(0,Math.min(STATE.rows.length,12));
+  // widest row across the whole sheet so every column shows, not just the first 10
+  let cols=0;
+  for(const r of STATE.rows) if(r && r.length>cols) cols=r.length;
   let html="<table><tbody>";
   rows.forEach((r,i)=>{
     const isH=(i===hdrIdx);
     html+="<tr style='"+(isH?"background:#1c2740":"")+"'>";
     html+="<td class='muted' style='position:sticky;left:0;background:var(--panel2)'>"+(i+1)+(isH?" ▸":"")+"</td>";
-    for(let c=0;c<10;c++) html+="<td>"+esc(r[c])+"</td>";
+    for(let c=0;c<cols;c++) html+="<td>"+esc(r[c])+"</td>";
     html+="</tr>";
   });
   html+="</tbody></table>";
