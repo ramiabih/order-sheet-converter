@@ -189,7 +189,7 @@ function loadSheet(){
 }
 
 function renderRawPreview(hdrIdx){
-  const rows=STATE.rows.slice(0,Math.min(STATE.rows.length,12));
+  const rows=STATE.rows; // show every row; the container scrolls
   // widest row across the whole sheet so every column shows, not just the first 10
   let cols=0;
   for(const r of STATE.rows) if(r && r.length>cols) cols=r.length;
@@ -269,9 +269,8 @@ function renderOutput(){
   let html="<table><thead><tr>";
   TEMPLATE.forEach(t=>html+="<th>"+esc(t)+"</th>");
   html+="</tr></thead><tbody>";
-  rows.slice(0,50).forEach(r=>{ html+="<tr>"; TEMPLATE.forEach(t=>html+="<td>"+esc(r[t])+"</td>"); html+="</tr>"; });
+  rows.forEach(r=>{ html+="<tr>"; TEMPLATE.forEach(t=>html+="<td>"+esc(r[t])+"</td>"); html+="</tr>"; });
   html+="</tbody></table>";
-  if(rows.length>50) html+="";
   document.getElementById('outPreview').innerHTML=html;
   document.getElementById('outCard').classList.remove('hidden');
   document.getElementById('downloadBtn').disabled = rows.length===0;
