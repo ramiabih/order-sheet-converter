@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Order Sheet Converter</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --text:#e7e9ee; --muted:#9aa3b2; --accent:#4f8cff; --accent2:#3ad29f;
+    --warn:#ffb020; --err:#ff5c5c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:32px 20px 80px}
+  h1{font-size:24px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 28px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;margin-bottom:22px}
+  .drop{border:2px dashed var(--line);border-radius:14px;padding:46px 20px;text-align:center;cursor:pointer;transition:.15s;background:var(--panel)}
+  .drop.hover{border-color:var(--accent);background:#141a27}
+  .drop h2{margin:0 0 6px;font-size:18px}
+  .drop p{margin:0;color:var(--muted)}
+  .btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px 18px;font-size:15px;font-weight:600;cursor:pointer}
+  .btn:hover{filter:brightness(1.08)}
+  .btn.sec{background:var(--panel2);border:1px solid var(--line);color:var(--text)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .hidden{display:none}
+  label.small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
+  select,input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px;width:100%}
+  .map-grid{display:grid;grid-template-columns:180px 1fr;gap:10px 16px;align-items:center}
+  .map-grid .tpl{font-weight:600}
+  .map-grid .req{color:var(--warn);font-size:11px;margin-left:6px}
+  .tblwrap{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:420px}
+  table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+  th,td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left}
+  th{position:sticky;top:0;background:var(--panel2);z-index:1}
+  tbody tr:hover{background:#141821}
+  .pill{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted)}
+  .ok{color:var(--accent2)}
+  .muted{color:var(--muted)}
+  .foot{display:flex;gap:12px;align-items:center;margin-top:18px;flex-wrap:wrap}
+  .step{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Order Sheet Converter</h1>
+  <p class="sub">Upload any brand's order sheet (XLSX or CSV). It gets rebuilt into the Maison template and downloaded as CSV.</p>
+
+  <!-- STEP 1: upload -->
+  <div class="card" id="uploadCard">
+    <div class="step">Step 1 — Upload</div>
+    <div class="drop" id="drop">
+      <h2>Drop your file here</h2>
+      <p>or click to choose &nbsp;·&nbsp; .xlsx, .xls or .csv</p>
+      <input type="file" id="file" class="hidden" accept=".xlsx,.xls,.csv">
+    </div>
+  </div>
+
+  <!-- STEP 2: header row + sheet -->
+  <div class="card hidden" id="sheetCard">
+    <div class="step">Step 2 — Find the column headers</div>
+    <div class="row" style="margin-bottom:14px">
+      <div style="min-width:220px;flex:1">
+        <label class="small">Sheet / tab</label>
+        <select id="sheetSel"></select>
+      </div>
+      <div style="min-width:220px">
+        <label class="small">Header row (auto-detected)</label>
+        <input type="number" id="headerRow" min="1" value="1">
+      </div>
+      <div class="muted" id="detectNote" style="align-self:end;padding-bottom:8px"></div>
+    </div>
+    <div class="tblwrap" id="rawPreview"></div>
+  </div>
+
+  <!-- STEP 3: mapping -->
+  <div class="card hidden" id="mapCard">
+    <div class="step">Step 3 — Match columns &nbsp;<span class="muted">(auto-guessed, override anything wrong)</span></div>
+    <div class="map-grid" id="mapGrid"></div>
+  </div>
+
+  <!-- STEP 4: preview + download -->
+  <div class="card hidden" id="outCard">
+    <div class="step">Step 4 — Result</div>
+    <div class="row" style="margin-bottom:12px">
+      <span class="pill"><span id="rowCount">0</span> rows</span>
+      <span class="pill">10 template columns</span>
+    </div>
+    <div class="tblwrap" id="outPreview"></div>
+    <div class="foot">
+      <button class="btn" id="downloadBtn">⬇ Download CSV</button>
+      <button class="btn sec" id="resetBtn">Convert another file</button>
+      <span class="muted" id="fileName"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---- Template definition ----
+const TEMPLATE = ["Error","Product","Barcode","Description","Qty","Unit","Unit Price","Disc %","Color","Size"];
+// Synonyms used to auto-detect header row and auto-map columns.
+const SYNONYMS = {
+  "Error":       ["error","err","status","warning"],
+  "Product":     ["product","item","style","stylecode","style code","article","articlecode","ref","reference","sku","model","modele","codeproduit","itemcode","itemno","styleno"],
+  "Barcode":     ["barcode","bar code","ean","ean13","upc","gtin","code","codebarre","codebar"],
+  "Description": ["description","desc","name","productname","designation","libelle","item description","label"],
+  "Qty":         ["qty","quantity","quantite","qte","pcs","units","pieces","ordqty","orderqty","amount","qtyordered"],
+  "Unit":        ["unit","uom","unitofmeasure","measure","pack"],
+  "Unit Price":  ["unitprice","unit price","price","wholesale","wholesaleprice","wsp","cost","unitcost","prix","prixunitaire","priceunit","netprice","wholesale cost"],
+  "Disc %":      ["disc%","disc","discount","discount%","discountpct","rabais","remise","disc percent","% disc"],
+  "Color":       ["color","colour","couleur","colorway","colorcode","clr"],
+  "Size":        ["size","sizes","taille","sizerange","tailles","sze"]
+};
+const REQUIRED = ["Product","Qty"]; // minimum to be useful
+
+const norm = s => (s==null?"":String(s)).toLowerCase().replace(/[^a-z0-9%]/g,"").trim();
+function allMatches(header){ // every template a header could be, best score per template, sorted desc
+  const h = norm(header);
+  if(!h) return [];
+  const per={};
+  for(const tpl of TEMPLATE){
+    let best=0;
+    for(const syn of SYNONYMS[tpl]){
+      const n=norm(syn);
+      let sc=0;
+      if(h===n) sc=100;
+      else if(h.startsWith(n)||n.startsWith(h)) sc=80;
+      else if(h.includes(n)||n.includes(h)) sc=60;
+      if(sc>best) best=sc;
+    }
+    if(best>0) per[tpl]=best;
+  }
+  return Object.keys(per).map(tpl=>({tpl,score:per[tpl]})).sort((a,b)=>b.score-a.score);
+}
+function matchScore(header){ // best single template match -> {tpl,score}
+  const m=allMatches(header);
+  return m.length?m[0]:{tpl:null,score:0};
+}
+
+let STATE = {wb:null, rows:[], fileBase:"order"};
+
+// ---- Upload handling ----
+const drop=document.getElementById('drop'), fileInput=document.getElementById('file');
+drop.addEventListener('click',()=>fileInput.click());
+['dragover','dragenter'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('hover')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('hover')}));
+drop.addEventListener('drop',ev=>{ if(ev.dataTransfer.files.length) handleFile(ev.dataTransfer.files[0]); });
+fileInput.addEventListener('change',ev=>{ if(ev.target.files.length) handleFile(ev.target.files[0]); });
+
+function handleFile(file){
+  STATE.fileBase = file.name.replace(/\.[^.]+$/,"") || "order";
+  document.getElementById('fileName').textContent = file.name;
+  const reader=new FileReader();
+  reader.onload=e=>{
+    const data=new Uint8Array(e.target.result);
+    STATE.wb=XLSX.read(data,{type:'array'});
+    const sel=document.getElementById('sheetSel');
+    sel.innerHTML="";
+    STATE.wb.SheetNames.forEach(n=>{ const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o); });
+    document.getElementById('sheetCard').classList.remove('hidden');
+    loadSheet();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+document.getElementById('sheetSel').addEventListener('change',loadSheet);
+document.getElementById('headerRow').addEventListener('input',()=>{ buildMapping(); });
+
+function loadSheet(){
+  const name=document.getElementById('sheetSel').value;
+  const ws=STATE.wb.Sheets[name];
+  STATE.rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:false,blankrows:false});
+  // auto-detect header row = row with highest total match score
+  let bestIdx=0,bestScore=-1;
+  const scan=Math.min(STATE.rows.length,25);
+  for(let i=0;i<scan;i++){
+    let sc=0;
+    for(const c of STATE.rows[i]) if(matchScore(c).score>=80) sc++;
+    if(sc>bestScore){bestScore=sc;bestIdx=i;}
+  }
+  document.getElementById('headerRow').value=bestIdx+1;
+  document.getElementById('detectNote').textContent = bestScore>0 ? "Detected "+bestScore+" matching columns" : "No obvious headers — set the row manually";
+  renderRawPreview(bestIdx);
+  buildMapping();
+}
+
+function renderRawPreview(hdrIdx){
+  const rows=STATE.rows.slice(0,Math.min(STATE.rows.length,12));
+  let html="<table><tbody>";
+  rows.forEach((r,i)=>{
+    const isH=(i===hdrIdx);
+    html+="<tr style='"+(isH?"background:#1c2740":"")+"'>";
+    html+="<td class='muted' style='position:sticky;left:0;background:var(--panel2)'>"+(i+1)+(isH?" ▸":"")+"</td>";
+    for(let c=0;c<10;c++) html+="<td>"+esc(r[c])+"</td>";
+    html+="</tr>";
+  });
+  html+="</tbody></table>";
+  document.getElementById('rawPreview').innerHTML=html;
+}
+
+function currentHeaders(){
+  const hdrIdx=Math.max(0,(parseInt(document.getElementById('headerRow').value)||1)-1);
+  return {hdrIdx, headers:(STATE.rows[hdrIdx]||[]).map(x=>String(x))};
+}
+
+let MAPPING={}; // template -> source column index (or -1)
+function buildMapping(){
+  const {hdrIdx,headers}=currentHeaders();
+  renderRawPreview(hdrIdx);
+  MAPPING={};
+  // greedy assignment over ALL header/template candidate pairs (lets 2nd-best win when 1st is taken)
+  const used=new Set();
+  const cand=[];
+  headers.forEach((h,ci)=>{ allMatches(h).forEach(m=>{ if(m.score>=60) cand.push({ci,tpl:m.tpl,score:m.score}); }); });
+  cand.sort((a,b)=>b.score-a.score);
+  TEMPLATE.forEach(t=>MAPPING[t]=-1);
+  cand.forEach(c=>{ if(MAPPING[c.tpl]===-1 && !used.has(c.ci)){ MAPPING[c.tpl]=c.ci; used.add(c.ci); } });
+
+  const grid=document.getElementById('mapGrid');
+  grid.innerHTML="";
+  TEMPLATE.forEach(t=>{
+    const lbl=document.createElement('div');
+    lbl.className='tpl';
+    lbl.innerHTML=t+(REQUIRED.includes(t)?"<span class='req'>needed</span>":"");
+    const selWrap=document.createElement('div');
+    const sel=document.createElement('select');
+    sel.dataset.tpl=t;
+    const none=document.createElement('option');none.value="-1";none.textContent="— leave blank —";sel.appendChild(none);
+    headers.forEach((h,ci)=>{ const o=document.createElement('option');o.value=ci;o.textContent=(h||("Column "+(ci+1)))+" (col "+(ci+1)+")";if(ci===MAPPING[t])o.selected=true;sel.appendChild(o); });
+    sel.addEventListener('change',()=>{ MAPPING[t]=parseInt(sel.value); renderOutput(); });
+    selWrap.appendChild(sel);
+    grid.appendChild(lbl); grid.appendChild(selWrap);
+  });
+  document.getElementById('mapCard').classList.remove('hidden');
+  renderOutput();
+}
+
+function buildOutputRows(){
+  const {hdrIdx}=currentHeaders();
+  const out=[];
+  for(let i=hdrIdx+1;i<STATE.rows.length;i++){
+    const src=STATE.rows[i];
+    if(!src || src.every(c=>String(c).trim()==="")) continue;
+    const rec={};
+    let hasData=false;
+    TEMPLATE.forEach(t=>{
+      const ci=MAPPING[t];
+      let v = (ci>=0 && ci<src.length) ? src[ci] : "";
+      v = v==null?"":String(v).trim();
+      rec[t]=v;
+      if(t!=="Error" && v!=="") hasData=true;
+    });
+    if(hasData) out.push(rec);
+  }
+  return out;
+}
+
+function renderOutput(){
+  const rows=buildOutputRows();
+  STATE.outRows=rows;
+  document.getElementById('rowCount').textContent=rows.length;
+  let html="<table><thead><tr>";
+  TEMPLATE.forEach(t=>html+="<th>"+esc(t)+"</th>");
+  html+="</tr></thead><tbody>";
+  rows.slice(0,50).forEach(r=>{ html+="<tr>"; TEMPLATE.forEach(t=>html+="<td>"+esc(r[t])+"</td>"); html+="</tr>"; });
+  html+="</tbody></table>";
+  if(rows.length>50) html+="";
+  document.getElementById('outPreview').innerHTML=html;
+  document.getElementById('outCard').classList.remove('hidden');
+  document.getElementById('downloadBtn').disabled = rows.length===0;
+}
+
+document.getElementById('downloadBtn').addEventListener('click',()=>{
+  const rows=STATE.outRows||[];
+  const aoa=[TEMPLATE, ...rows.map(r=>TEMPLATE.map(t=>r[t]))];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  const csv=XLSX.utils.sheet_to_csv(ws);
+  const blob=new Blob([new TextEncoder().encode(csv)],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=STATE.fileBase+"_template.csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+});
+
+document.getElementById('resetBtn').addEventListener('click',()=>{
+  STATE={wb:null,rows:[],fileBase:"order"};
+  fileInput.value="";
+  ['sheetCard','mapCard','outCard'].forEach(id=>document.getElementById(id).classList.add('hidden'));
+  window.scrollTo({top:0,behavior:'smooth'});
+});
+
+function esc(s){ return String(s==null?"":s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+</script>
+</body>
+</html>
